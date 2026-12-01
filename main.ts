@@ -1,8 +1,9 @@
-// Six-Hour Pump.fun Paper Trading Sprint — Variant B "Strict".
-// (Variant A "LastMile-Core" failed the stress gates: median -0.11 SOL,
-// 17/20 copies lost money, p10 -0.34. Strict tightens entry: STC 6-20,
-// flow >= 4 SOL/150 slots, >= 10 distinct buyers, 0.3 SOL stake,
-// no add-on — fewer trades, higher completion rate, lower variance.)
+// Six-Hour Pump.fun Paper Trading Sprint — Variant C "Fast exit".
+// (Variant A "LastMile-Core": dev -0.0029 SOL but stress median -0.11,
+// 17/20 losers — gates failed. Variant B "Strict": dev -0.059 SOL,
+// worse than A, no stress run. C keeps A's entry, exits fast: take
+// profit at LV >= 1.12x cost, stop at 0.94x cost, max hold 300 slots,
+// no X1 (completion approach) and no X4 (trailing stop).)
 // Last Mile (profit engine): buy coins close to completing their bonding
 // curve with strong outside buying, hold through the final push.
 // Probes (guardrail engine): tiny, very short round trips whose only job
@@ -17,17 +18,22 @@ const SOL = 1_000_000_000n;
 const CURVE_FEE_KEEP = 0.9875; // sell keeps 1 - 1.25% curve fee
 const TX_FEE = 105_000n;
 
-// ---- Variant B parameters (Strict, from Opus gate-1) ----
-const LM_STC_MIN = 6;
-const LM_STC_MAX = 20;
-const LM_FLOW150_MIN = 4; // SOL net inflow over last 150 slots
+// ---- Variant C parameters (Fast exit, from Opus gate-1; A entry kept) ----
+const LM_STC_MIN = 8;
+const LM_STC_MAX = 28;
+const LM_FLOW150_MIN = 2.5; // SOL net inflow over last 150 slots
 const LM_BUYS150_MIN = 8;
-const LM_BUYERS150_MIN = 10;
+const LM_BUYERS150_MIN = 6;
 const LM_BUY_SHARE_MIN = 0.6;
-const LM_STAKE = 300_000_000n; // 0.3 SOL first buy
-const LM_ADDON = 300_000_000n; // unused in Variant B (no add-on)
-const LM_ADDON_ON = false;
-const LM_MAX_PER_MINT = 300_000_000n;
+const LM_STAKE = 500_000_000n; // 0.5 SOL first buy
+const LM_ADDON = 300_000_000n; // 0.3 SOL add-on
+const LM_ADDON_ON = true;
+const LM_MAX_PER_MINT = 800_000_000n;
+const LM_TP_MULT = 1.12; // take profit at LV >= 1.12x cost
+const LM_STOP_MULT = 0.94; // stop at LV <= 0.94x cost
+const LM_MAX_HOLD = 300; // slots
+const LM_USE_X1 = false; // no completion-approach exit
+const LM_USE_X4 = false; // no trailing stop
 const LM_BUY_SLIP = 300;
 const LM_SELL_SLIP = 1500;
 const LM_STOP_SLIP = 2500;
@@ -415,24 +421,23 @@ async function main(): Promise<void> {
           continue;
         }
 
-        // Last Mile exits X1-X5.
+        // Last Mile exits (Variant C: fast exit — TP 1.12x, stop 0.94x,
+        // max hold 300 slots; no X1, no X4).
         const l = logOf(mint);
         const w60 = windowStats(l, now, 60);
         const w150 = windowStats(l, now, 150);
         const heldSlots = now - m.entrySlot;
         let slip = 0;
-        if (stc <= 2.0) slip = LM_SELL_SLIP; // X1 completion approach
-        else if (lv <= 0.90 * costSol) slip = LM_STOP_SLIP; // X2 hard stop
+        if (lv >= LM_TP_MULT * costSol) slip = LM_SELL_SLIP; // take profit
+        else if (LM_USE_X1 && stc <= 2.0) slip = LM_SELL_SLIP; // X1 (off in C)
+        else if (lv <= LM_STOP_MULT * costSol) slip = LM_STOP_SLIP; // stop
         else if (
           w60.netFlow <= -2.0 ||
           w150.largestSell >= 3 ||
           (l.lastCreatorSellSlot > m.entrySlot)
         ) slip = LM_STOP_SLIP; // X3 flow break / big sell / creator sell
-        else if (m.armed && lv <= 0.90 * m.peakLV) slip = LM_SELL_SLIP; // X4 trailing
-        else if (
-          (heldSlots >= 450 && m.entrySTC - stc < 4) ||
-          heldSlots >= 1200
-        ) slip = LM_SELL_SLIP; // X5 stall / hard max
+        else if (LM_USE_X4 && m.armed && lv <= 0.90 * m.peakLV) slip = LM_SELL_SLIP; // X4 (off in C)
+        else if (heldSlots >= LM_MAX_HOLD) slip = LM_SELL_SLIP; // max hold
         if (slip > 0) {
           const id = state.clientId();
           orders.push({ side: 'sell', client_id: id, mint, token_amount: pos.token_amount, max_slippage_bps: Math.max(slip, m.sellSlip) });
@@ -441,7 +446,7 @@ async function main(): Promise<void> {
         }
       }
 
-      // ---- 2. Last Mile add-on (Variant B: disabled, no add-on) ----
+      // ---- 2. Last Mile add-on (into strength only, once) ----
       for (const mint of held) {
         if (!LM_ADDON_ON) break;
         const m = metas.get(mint);
