@@ -1,4 +1,8 @@
-// Six-Hour Pump.fun Paper Trading Sprint — Variant A "LastMile-Core".
+// Six-Hour Pump.fun Paper Trading Sprint — Variant B "Strict".
+// (Variant A "LastMile-Core" failed the stress gates: median -0.11 SOL,
+// 17/20 copies lost money, p10 -0.34. Strict tightens entry: STC 6-20,
+// flow >= 4 SOL/150 slots, >= 10 distinct buyers, 0.3 SOL stake,
+// no add-on — fewer trades, higher completion rate, lower variance.)
 // Last Mile (profit engine): buy coins close to completing their bonding
 // curve with strong outside buying, hold through the final push.
 // Probes (guardrail engine): tiny, very short round trips whose only job
@@ -13,16 +17,17 @@ const SOL = 1_000_000_000n;
 const CURVE_FEE_KEEP = 0.9875; // sell keeps 1 - 1.25% curve fee
 const TX_FEE = 105_000n;
 
-// ---- Variant A parameters (from Opus gate-1) ----
-const LM_STC_MIN = 8;
-const LM_STC_MAX = 28;
-const LM_FLOW150_MIN = 2.5; // SOL net inflow over last 150 slots
+// ---- Variant B parameters (Strict, from Opus gate-1) ----
+const LM_STC_MIN = 6;
+const LM_STC_MAX = 20;
+const LM_FLOW150_MIN = 4; // SOL net inflow over last 150 slots
 const LM_BUYS150_MIN = 8;
-const LM_BUYERS150_MIN = 6;
+const LM_BUYERS150_MIN = 10;
 const LM_BUY_SHARE_MIN = 0.6;
-const LM_STAKE = 500_000_000n; // 0.5 SOL first buy
-const LM_ADDON = 300_000_000n; // 0.3 SOL add-on
-const LM_MAX_PER_MINT = 800_000_000n;
+const LM_STAKE = 300_000_000n; // 0.3 SOL first buy
+const LM_ADDON = 300_000_000n; // unused in Variant B (no add-on)
+const LM_ADDON_ON = false;
+const LM_MAX_PER_MINT = 300_000_000n;
 const LM_BUY_SLIP = 300;
 const LM_SELL_SLIP = 1500;
 const LM_STOP_SLIP = 2500;
@@ -436,8 +441,9 @@ async function main(): Promise<void> {
         }
       }
 
-      // ---- 2. Last Mile add-on (into strength only, once) ----
+      // ---- 2. Last Mile add-on (Variant B: disabled, no add-on) ----
       for (const mint of held) {
+        if (!LM_ADDON_ON) break;
         const m = metas.get(mint);
         if (m === undefined || m.kind !== 'lm' || m.addonDone || m.sellPending) continue;
         const age = now - m.entrySlot;
